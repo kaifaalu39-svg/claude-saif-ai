@@ -15,39 +15,52 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          python-version: "3.11"
+          distribution: temurin
+          java-version: "17"
 
-      - name: Install deps
-        run: pip install cryptography
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Build patched APK (v1+v2 signed, zipaligned)
-        run: python build_apk_fixed.py 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
-
-      - name: Push build log (debug, on failure)
-        if: failure()
+      - name: Build unsigned patched APK
         run: |
-          git config user.name "build-bot"
-          git config user.email "bot@users.noreply.github.com"
-          tail -80 build.log > tail.log
-          git add tail.log
-          git commit -m "build log tail (auto, debugging)"
-          git push
+          python build_apk_fixed.py 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+
+      - name: zipalign + apksigner sign (official Android tools)
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          if [ ! -d "$BT" ]; then sdkmanager --install "build-tools;34.0.0" >/dev/null; fi
+          "$BT/aapt" version
+          keytool -genkeypair -v -keystore tfp.jks -alias tfp -keyalg RSA -keysize 2048 \
+            -validity 10000 -storepass tfp_sign_2026 -keypass tfp_sign_2026 \
+            -dname "CN=TopFollow Pro, O=TopFollow Pro"
+          "$BT/zipalign" -p -f 4 dist/TopFollow-Pro-Saif-unsigned.apk dist/app-aligned.apk
+          "$BT/apksigner" sign \
+            --ks tfp.jks --ks-key-alias tfp \
+            --ks-pass pass:tfp_sign_2026 --key-pass pass:tfp_sign_2026 \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --out dist/TopFollow-Pro-Saif-6.0.3.apk dist/app-aligned.apk
+          echo "=== apksigner verify ==="
+          "$BT/apksigner" verify --verbose dist/TopFollow-Pro-Saif-6.0.3.apk
+          echo "=== aapt badging ==="
+          "$BT/aapt" dump badging dist/TopFollow-Pro-Saif-6.0.3.apk | head -6
+          echo "=== sha256 ==="
+          sha256sum dist/TopFollow-Pro-Saif-6.0.3.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TopFollowPro-Fixed-APK
-          path: "dist/Top Follow Pro (Fixed).apk"
+          name: TopFollow-Pro-Saif-APK
+          path: dist/TopFollow-Pro-Saif-6.0.3.apk
 
       - name: Create release with APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "fixed-build-${{ github.run_number }}" \
-            "dist/Top Follow Pro (Fixed).apk" \
-            --title "Top Follow Pro (Fixed) - build ${{ github.run_number }}" \
-            --notes "Patched APK: payment screen removed, SAIF/SAIF direct login. JAR v1-signed, targetSdk 29 (no v2 needed), zipaligned (resources.arsc 4-byte aligned)." \
+            "dist/TopFollow-Pro-Saif-6.0.3.apk" \
+            --title "Top Follow Pro SAIF - build ${{ github.run_number }}" \
+            --notes "Signed with official Google apksigner (v1+v2 schemes), zipaligned. versionCode 7 / versionName 6.0.3, targetSdk 29. Payment screen removed, login SAIF/SAIF." \
             --target "$GITHUB_SHA"
