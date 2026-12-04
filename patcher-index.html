@@ -125,7 +125,7 @@ body{
     var guard = "<script>(function(){function kill(){try{var m=document.getElementById('unlockModal');"
       + "if(m&&m.style.display==='flex'){m.style.display='none';"
       + "var e=document.getElementById('loginError');if(e)e.innerText='Invalid ID or Password!';}}catch(err){}}"
-      + "setInterval(kill,400);})();</script>";
+      + "setInterval(kill,400);})();<\/script>";
     if(/<\/body\s*>/i.test(html)){ html = html.replace(/<\/body\s*>/i, guard + "</body>"); }
     else { html += guard; }
 
