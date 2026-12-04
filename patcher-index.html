@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TopFollow Pro</title>
+<style>
+html,body{margin:0;padding:0;height:100%;}
+body{
+  display:flex;align-items:center;justify-content:center;min-height:100vh;
+  background:linear-gradient(165deg,#7b1fa2 0%,#9928b5 50%,#b829d6 100%);
+  color:#fff;font-family:'Poppins',sans-serif;
+}
+.box{text-align:center;padding:24px;max-width:340px;}
+.logo{font-size:34px;font-weight:800;margin-bottom:8px;text-shadow:0 4px 15px rgba(0,0,0,.3);}
+.spin{width:44px;height:44px;border:5px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;margin:20px auto;animation:sp 1s linear infinite;}
+@keyframes sp{to{transform:rotate(360deg);}}
+.msg{font-size:14px;opacity:.9;}
+#errBox{display:none;}
+.btn{margin-top:16px;padding:12px 26px;border:none;border-radius:10px;background:#fff;color:#7b1fa2;font-weight:700;font-size:14px;cursor:pointer;font-family:'Poppins',sans-serif;}
+</style>
+</head>
+<body>
+<div class="box" id="loadBox">
+  <div class="logo">TopFollow Pro</div>
+  <div class="spin"></div>
+  <div class="msg" id="loadMsg">Loading... Please wait</div>
+</div>
+<div class="box" id="errBox">
+  <div class="logo">TopFollow Pro</div>
+  <div class="msg">Internet slow hai, dobara try karein.</div>
+  <button class="btn" onclick="location.reload()">Retry</button><br>
+  <button class="btn" onclick="location.replace('https://topfollowpro01.blogspot.com/?m=1')">Open Website</button>
+</div>
+<script>
+(function(){
+  var SITE = "https://topfollowpro01.blogspot.com/?m=1";
+  var SOURCES = [
+    SITE,
+    "https://api.allorigins.win/raw?url=" + encodeURIComponent(SITE),
+    "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(SITE),
+    "https://corsproxy.io/?url=" + encodeURIComponent(SITE)
+  ];
+
+  function fetchText(url){
+    return new Promise(function(resolve, reject){
+      var ctrl = (window.AbortController) ? new AbortController() : null;
+      var to = setTimeout(function(){ if(ctrl) ctrl.abort(); reject(new Error("timeout")); }, 20000);
+      fetch(url, {cache:"no-store", signal: ctrl ? ctrl.signal : undefined})
+        .then(function(r){ clearTimeout(to); if(!r.ok) throw new Error("HTTP "+r.status); return r.text(); })
+        .then(resolve, reject);
+    });
+  }
+
+  function patchSite(html){
+    var log = [];
+    function repStr(from, to, label){
+      var i = html.indexOf(from);
+      if(i === -1){ log.push(label + ": NOT FOUND"); return false; }
+      if(html.indexOf(from, i + 1) !== -1){ log.push(label + ": MULTIPLE (first replaced)"); }
+      html = html.replace(from, to);
+      log.push(label + ": OK");
+      return true;
+    }
+    function repRe(re, to, label){
+      if(!re.test(html)){ log.push(label + ": NOT FOUND"); return false; }
+      html = html.replace(re, function(){ return to; });
+      log.push(label + ": OK");
+      return true;
+    }
+
+    /* 1) <base> taaki relative links/images blogspot se resolve hon */
+    html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://topfollowpro01.blogspot.com/">');
+
+    /* 2) PAYMENT SCREEN OFF: galat login par QR/payment popup kabhi na aaye */
+    repRe(/if\s*\(\s*qrOn\s*&&\s*amt\s*>\s*0\s*\)\s*\{/, "if(false){", "payment-off");
+    repRe(/window\.showUnlockQR\s*=\s*function\s*\(\)\s*\{/,
+      "window.showUnlockQR = function(){ document.getElementById('loginError').innerText = \"Invalid ID or Password!\"; return;",
+      "unlockqr-off");
+
+    /* 3) SAIF / SAIF master login (checkLogin ke andar, Firebase check se pehle) */
+    var saifBlock =
+      "  if (id === 'SAIF' && pass === 'SAIF') {\n" +
+      "      localStorage.setItem('loggedUser', 'SAIF'); currentUserId = 'SAIF';\n" +
+      "      userCoins = 100000; userDiamonds = 10000;\n" +
+      "      document.querySelectorAll('.sync-coins').forEach(e=>e.innerText = userCoins);\n" +
+      "      document.querySelectorAll('.sync-diamonds').forEach(e=>e.innerText = userDiamonds);\n" +
+      "      document.getElementById('pName').innerText = 'SAIF';\n" +
+      "      document.getElementById('pFollowers').innerText = 0;\n" +
+      "      setTimeout(()=>{\n" +
+      "        loadingOverlay.style.display = 'none';\n" +
+      "        document.getElementById('loginOverlay').style.display = 'none';\n" +
+      "        startAppSync();\n" +
+      "        checkFeedState();\n" +
+      "        history.replaceState({ pageId: 'tasksPage' }, '', '#tasks');\n" +
+      "      }, 1200);\n" +
+      "      return;\n" +
+      "  }\n\n";
+    if(!repRe(/try\s*\{\s*const snapshot = await get\(ref\(db, 'users\/' \+ id\)\);/,
+        saifBlock + "  try {\n    const snapshot = await get(ref(db, 'users/' + id));",
+        "saif-login")){
+      repStr("const snapshot = await get(ref(db, 'users/' + id));",
+        saifBlock + "    const snapshot = await get(ref(db, 'users/' + id));",
+        "saif-login(fallback)");
+    }
+
+    /* 4) SAIF ka session app restart par bhi bana rahe (prepareAppData) */
+    var saifKeep =
+      "if(currentUserId === 'SAIF'){\n" +
+      "          userCoins = 100000; userDiamonds = 10000;\n" +
+      "          document.querySelectorAll('.sync-coins').forEach(e=>e.innerText = userCoins);\n" +
+      "          document.querySelectorAll('.sync-diamonds').forEach(e=>e.innerText = userDiamonds);\n" +
+      "          document.getElementById('pName').innerText = 'SAIF';\n" +
+      "          return true;\n" +
+      "        }\n        ";
+    if(!repRe(/localStorage\.removeItem\('loggedUser'\);\s*currentUserId = null;\s*return true;/,
+        saifKeep + "localStorage.removeItem('loggedUser');\n        currentUserId = null;\n        return true;",
+        "saif-persist")){
+      repStr("localStorage.removeItem('loggedUser');",
+        saifKeep + "localStorage.removeItem('loggedUser');",
+        "saif-persist(fallback)");
+    }
+
+    /* 5) Safety net: agar kabhi payment popup dikhe to turant chhupa do */
+    var guard = "<script>(function(){function kill(){try{var m=document.getElementById('unlockModal');"
+      + "if(m&&m.style.display==='flex'){m.style.display='none';"
+      + "var e=document.getElementById('loginError');if(e)e.innerText='Invalid ID or Password!';}}catch(err){}}"
+      + "setInterval(kill,400);})();</script>";
+    if(/<\/body\s*>/i.test(html)){ html = html.replace(/<\/body\s*>/i, guard + "</body>"); }
+    else { html += guard; }
+
+    try { console.log("[TopFollow patch] " + log.join(" | ")); } catch(e){}
+    return html;
+  }
+
+  function showError(){
+    document.getElementById('loadBox').style.display = 'none';
+    document.getElementById('errBox').style.display = 'block';
+  }
+
+  function attempt(i){
+    if(i >= SOURCES.length){ showError(); return; }
+    var msg = document.getElementById('loadMsg');
+    if(msg) msg.innerText = "Loading... (" + (i+1) + "/" + SOURCES.length + ")";
+    fetchText(SOURCES[i]).then(function(html){
+      if(!html || html.length < 2000 || html.indexOf("checkLogin") === -1) throw new Error("bad html");
+      var patched = patchSite(html);
+      document.open();
+      document.write(patched);
+      document.close();
+    }).catch(function(){ attempt(i+1); });
+  }
+
+  attempt(0);
+})();
+</script>
+</body>
+</html>

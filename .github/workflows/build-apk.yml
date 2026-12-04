@@ -24,7 +24,17 @@ jobs:
         run: pip install cryptography
 
       - name: Build patched APK (v1+v2 signed, zipaligned)
-        run: python build_apk_fixed.py
+        run: python build_apk_fixed.py 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+
+      - name: Push build log (debug, on failure)
+        if: failure()
+        run: |
+          git config user.name "build-bot"
+          git config user.email "bot@users.noreply.github.com"
+          tail -80 build.log > tail.log
+          git add tail.log
+          git commit -m "build log tail (auto, debugging)"
+          git push
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
