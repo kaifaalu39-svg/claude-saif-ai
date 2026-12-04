@@ -58,6 +58,15 @@ jobs:
           name: TopFollow-Pro-Saif-APK
           path: dist/TopFollow-Pro-Saif-6.0.3.apk
 
+      - name: Commit signed APK back to repo (for Drive upload / local verify)
+        run: |
+          git config user.name "build-bot"
+          git config user.email "bot@users.noreply.github.com"
+          cp dist/TopFollow-Pro-Saif-6.0.3.apk ./TopFollow-Pro-Saif-6.0.3.apk
+          git add TopFollow-Pro-Saif-6.0.3.apk
+          git commit -m "Add signed APK (build ${{ github.run_number }}) [skip ci]"
+          git push
+
       - name: Create release with APK
         env:
           GH_TOKEN: ${{ github.token }}
