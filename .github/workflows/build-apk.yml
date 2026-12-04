@@ -1,0 +1,43 @@
+name: Build Fixed APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/fcda36c3-claude-saif-ai
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install cryptography
+
+      - name: Build patched APK (v1+v2 signed, zipaligned)
+        run: python build_apk_fixed.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TopFollowPro-Fixed-APK
+          path: "dist/Top Follow Pro (Fixed).apk"
+
+      - name: Create release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "fixed-build-${{ github.run_number }}" \
+            "dist/Top Follow Pro (Fixed).apk" \
+            --title "Top Follow Pro (Fixed) - build ${{ github.run_number }}" \
+            --notes "Patched APK: payment screen removed, SAIF/SAIF direct login. Signed with APK Signature Scheme v1+v2, zipaligned (resources.arsc 4-byte aligned)." \
+            --target "$GITHUB_SHA"
