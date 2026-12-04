@@ -21,8 +21,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Fetch Android build-tools (aapt, zipalign, apksigner)
+        run: |
+          curl -sSL -o bt.zip https://dl.google.com/android/repository/build-tools_r34-linux.zip
+          unzip -q bt.zip -d bt
+          BT="$(pwd)/bt/$(ls bt | head -1)"
+          chmod +x "$BT"/*
+          echo "BT=$BT" >> "$GITHUB_ENV"
+          "$BT/aapt" version
 
       - name: Build unsigned patched APK
         run: |
@@ -30,9 +36,6 @@ jobs:
 
       - name: zipalign + apksigner sign (official Android tools)
         run: |
-          BT="$ANDROID_HOME/build-tools/34.0.0"
-          if [ ! -d "$BT" ]; then sdkmanager --install "build-tools;34.0.0" >/dev/null; fi
-          "$BT/aapt" version
           keytool -genkeypair -v -keystore tfp.jks -alias tfp -keyalg RSA -keysize 2048 \
             -validity 10000 -storepass tfp_sign_2026 -keypass tfp_sign_2026 \
             -dname "CN=TopFollow Pro, O=TopFollow Pro"
