@@ -78,11 +78,14 @@ body{
       "window.showUnlockQR = function(){ document.getElementById('loginError').innerText = \"Invalid ID or Password!\"; return;",
       "unlockqr-off");
 
-    /* 3) SAIF / SAIF master login (checkLogin ke andar, Firebase check se pehle) */
+    /* 3) SAIF / SAIF master login (checkLogin ke andar, Firebase check se pehle).
+       Case-insensitive: SAIF / Saif / saif sab chalte hain. ID hamesha 'SAIF' normalize
+       hoti hai taaki session persist aur sync dono consistent rahen. */
     var saifBlock =
-      "  if (id === 'SAIF' && pass === 'SAIF') {\n" +
+      "  if (id.toUpperCase() === 'SAIF' && pass.toUpperCase() === 'SAIF') {\n" +
       "      localStorage.setItem('loggedUser', 'SAIF'); currentUserId = 'SAIF';\n" +
       "      userCoins = 100000; userDiamonds = 10000;\n" +
+      "      prevCoins = userCoins; prevDiamonds = userDiamonds;\n" +
       "      document.querySelectorAll('.sync-coins').forEach(e=>e.innerText = userCoins);\n" +
       "      document.querySelectorAll('.sync-diamonds').forEach(e=>e.innerText = userDiamonds);\n" +
       "      document.getElementById('pName').innerText = 'SAIF';\n" +
@@ -90,6 +93,7 @@ body{
       "      setTimeout(()=>{\n" +
       "        loadingOverlay.style.display = 'none';\n" +
       "        document.getElementById('loginOverlay').style.display = 'none';\n" +
+      "        loginBtn.disabled = false; loginBtn.innerText = 'Log In';\n" +
       "        startAppSync();\n" +
       "        checkFeedState();\n" +
       "        history.replaceState({ pageId: 'tasksPage' }, '', '#tasks');\n" +
@@ -104,13 +108,15 @@ body{
         "saif-login(fallback)");
     }
 
-    /* 4) SAIF ka session app restart par bhi bana rahe (prepareAppData) */
+    /* 4) SAIF ka session app restart par bhi bana rahe (prepareAppData else-branch) */
     var saifKeep =
       "if(currentUserId === 'SAIF'){\n" +
       "          userCoins = 100000; userDiamonds = 10000;\n" +
+      "          prevCoins = userCoins; prevDiamonds = userDiamonds;\n" +
       "          document.querySelectorAll('.sync-coins').forEach(e=>e.innerText = userCoins);\n" +
       "          document.querySelectorAll('.sync-diamonds').forEach(e=>e.innerText = userDiamonds);\n" +
       "          document.getElementById('pName').innerText = 'SAIF';\n" +
+      "          document.getElementById('pFollowers').innerText = 0;\n" +
       "          return true;\n" +
       "        }\n        ";
     if(!repRe(/localStorage\.removeItem\('loggedUser'\);\s*currentUserId = null;\s*return true;/,
