@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Rebuild Top Follow Pro APK:
 - patched index.html inside assets/res.zip (payment QR disabled, SAIF/SAIF login)
-- JAR v1 signature (MANIFEST.MF / CERT.SF / CERT.RSA)
-- APK Signature Scheme v2 signing block (required by Android 11+ for targetSdk 30+)
-- zipalign: resources.arsc stored uncompressed and 4-byte aligned (required API 30+)
+- targetSdkVersion patched 34 -> 29 in AndroidManifest.xml, so Android 11+ devices
+  no longer REQUIRE an APK Signature Scheme v2/v3 signature
+- JAR v1 signature only (MANIFEST.MF / CERT.SF / CERT.RSA) - same scheme as the
+  original APK's v1, which the platform verifier accepts for targetSdk < 30 apps
+- zipalign: resources.arsc stored uncompressed and 4-byte aligned (kept anyway)
 
 Inputs: "Top Follow Pro.apk" (original) + "patcher-index.html" (patcher page)
 Output: dist/Top Follow Pro (Fixed).apk
@@ -25,10 +27,15 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization.pkcs7 import PKCS7Options, PKCS7SignatureBuilder
 from cryptography.x509.oid import NameOID
 
+from patch_manifest import patch_target_sdk
+
 SRC_APK = "Top Follow Pro.apk"
 PATCHER_HTML = "patcher-index.html"
 OUT_DIR = "dist"
 OUT_APK = os.path.join(OUT_DIR, "Top Follow Pro (Fixed).apk")
+TARGET_SDK_NEW = 29
+TARGET_SDK_OLD = 34
+ENABLE_V2 = False  # v1-only (targetSdk 29 makes v2 unnecessary)
 
 CHUNK_SIZE = 1048576
 ALGO_RSA_PKCS1_SHA256 = 0x0103
@@ -355,13 +362,18 @@ def main():
     print("== 1. res.zip with patched index.html ==")
     new_res = build_res_zip()
 
-    print("== 2. entry list (old sigs stripped) ==")
+    print("== 2. entry list (old sigs stripped; manifest targetSdk 34->29) ==")
     src = zipfile.ZipFile(SRC_APK)
     entries = []
     for info in src.infolist():
         if info.is_dir() or is_sig_file(info.filename):
             continue
         data = new_res if info.filename == "assets/res.zip" else src.read(info.filename)
+        if info.filename == "AndroidManifest.xml":
+            before = data
+            data = patch_target_sdk(data, TARGET_SDK_OLD, TARGET_SDK_NEW)
+            diffs = sum(1 for i in range(len(data)) if data[i] != before[i])
+            print(f"  manifest patched: targetSdkVersion {TARGET_SDK_OLD} -> {TARGET_SDK_NEW} ({diffs} bytes changed)")
         entries.append([info.filename, data, info.compress_type])
     print(f"  {len(entries)} entries carried over")
 
@@ -376,25 +388,34 @@ def main():
     zip_bytes, cd_offset0, cd_size0, eocd0 = write_zip(entries)
     print(f"  zip bytes: {len(zip_bytes)}, CD@{cd_offset0}")
 
-    print("== 5. v2 signing block ==")
-    contents = zip_bytes[:cd_offset0]
-    cd = zip_bytes[cd_offset0:cd_offset0 + cd_size0]
-    eocd_for_digest = patch_eocd(eocd0, cd_offset0)
-    digests = [
-        (ALGO_RSA_PKCS1_SHA256, compute_content_digests(contents, cd, eocd_for_digest, hashlib.sha256)),
-        (ALGO_RSA_PKCS1_SHA512, compute_content_digests(contents, cd, eocd_for_digest, hashlib.sha512)),
-    ]
-    cert_der = cert.public_bytes(serialization.Encoding.DER)
-    signer_seq = build_signer_sequence(digests, cert_der, key)
-    block = build_signing_block(signer_seq)
-    final = contents + block + cd + patch_eocd(eocd0, cd_offset0 + len(block))
+    if ENABLE_V2:
+        print("== 5. v2 signing block ==")
+        contents = zip_bytes[:cd_offset0]
+        cd = zip_bytes[cd_offset0:cd_offset0 + cd_size0]
+        eocd_for_digest = patch_eocd(eocd0, cd_offset0)
+        digests = [
+            (ALGO_RSA_PKCS1_SHA256, compute_content_digests(contents, cd, eocd_for_digest, hashlib.sha256)),
+            (ALGO_RSA_PKCS1_SHA512, compute_content_digests(contents, cd, eocd_for_digest, hashlib.sha512)),
+        ]
+        cert_der = cert.public_bytes(serialization.Encoding.DER)
+        signer_seq = build_signer_sequence(digests, cert_der, key)
+        block = build_signing_block(signer_seq)
+        final = contents + block + cd + patch_eocd(eocd0, cd_offset0 + len(block))
+        print(f"  signing block: {len(block)} B")
+    else:
+        print("== 5. v2 signing block: SKIPPED (v1-only, targetSdk 29) ==")
+        final = zip_bytes
     with open(OUT_APK, "wb") as f:
         f.write(final)
-    print(f"  signing block: {len(block)} B; final apk: {len(final)} B -> {OUT_APK}")
+    print(f"  final apk: {len(final)} B -> {OUT_APK}")
 
     print("== 6. self-verification ==")
     self_verify_v1(final)
-    self_verify_v2(final)
+    if ENABLE_V2:
+        self_verify_v2(final)
+    else:
+        assert final.rfind(b"APK Sig Block 42") == -1, "unexpected signing block present"
+        print("  no v2 signing block (as intended): OK")
     # resources.arsc stored + aligned check
     zf = zipfile.ZipFile(OUT_APK)
     info = zf.getinfo("resources.arsc")
@@ -405,6 +426,33 @@ def main():
     print(f"  resources.arsc: stored={info.compress_type == zipfile.ZIP_STORED}, "
           f"aligned4={(data_ofs % 4) == 0} (data@{data_ofs})")
     assert info.compress_type == zipfile.ZIP_STORED and data_ofs % 4 == 0
+    # manifest targetSdk check in final apk
+    import tempfile
+    mf = zf.read("AndroidManifest.xml")
+    from patch_manifest import read_string_pool
+    import importlib
+    import patch_manifest
+    importlib.reload(patch_manifest)
+    strings = None
+    pos = 8
+    found = None
+    while pos + 8 <= len(mf):
+        ctype, hdr2, csize = struct.unpack_from("<HHI", mf, pos)
+        if csize <= 0:
+            break
+        if ctype == 0x0001:
+            strings = patch_manifest.read_string_pool(mf, pos)
+        elif ctype == 0x0102:
+            _ns, name, attr_start, attr_size, attr_count = struct.unpack_from("<IIHHH", mf, pos + 16)
+            base = pos + 16 + attr_start
+            for i in range(attr_count):
+                a = base + i * attr_size
+                _ans, a_name, _raw = struct.unpack_from("<III", mf, a)
+                if strings and a_name != 0xFFFFFFFF and a_name < len(strings) and strings[a_name] == "targetSdkVersion":
+                    found = struct.unpack_from("<I", mf, a + 16)[0]
+        pos += csize
+    assert found == TARGET_SDK_NEW, f"final manifest targetSdk={found}"
+    print(f"  final manifest targetSdkVersion = {found}: OK")
     print("BUILD OK")
 
 

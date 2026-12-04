@@ -49,5 +49,5 @@ jobs:
           gh release create "fixed-build-${{ github.run_number }}" \
             "dist/Top Follow Pro (Fixed).apk" \
             --title "Top Follow Pro (Fixed) - build ${{ github.run_number }}" \
-            --notes "Patched APK: payment screen removed, SAIF/SAIF direct login. Signed with APK Signature Scheme v1+v2, zipaligned (resources.arsc 4-byte aligned)." \
+            --notes "Patched APK: payment screen removed, SAIF/SAIF direct login. JAR v1-signed, targetSdk 29 (no v2 needed), zipaligned (resources.arsc 4-byte aligned)." \
             --target "$GITHUB_SHA"
